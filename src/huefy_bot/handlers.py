@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import random
 import re
@@ -24,7 +25,9 @@ from huefy_bot.settings import (
     get_chat_settings,
     reset_chat_settings,
     resolve_setting_key,
+    save_state,
     set_chat_setting,
+    state_lock,
 )
 from huefy_bot.settings import chat_settings as chat_settings
 from huefy_core import has_juicy_word, huefy
@@ -35,7 +38,7 @@ router = Router(name="huefy")
 
 last_reply_at: dict[int, float] = {}
 
-# До какого момента (time.monotonic) бот молчит в чате: chat_id -> monotonic.
+# До какого момента (time.time) бот молчит в чате: chat_id -> unix timestamp.
 muted_until: dict[int, float] = {}
 
 MUTE_DEFAULT_MINUTES: Final[int] = 30
@@ -274,7 +277,7 @@ def _parse_mute_minutes(raw: str) -> int | None:
 
 def _is_muted(message: Message) -> bool:
     """Возвращает True, если бот ещё молчит в этом чате."""
-    return time.monotonic() < muted_until.get(message.chat.id, 0.0)
+    return time.time() < muted_until.get(message.chat.id, 0.0)
 
 
 async def _direct_address(message: Message, bot: Bot | None, text: str) -> tuple[bool, str]:
@@ -307,7 +310,7 @@ async def _direct_address(message: Message, bot: Bot | None, text: str) -> tuple
 def _cooldown_allows(message: Message, cooldown_sec: int) -> bool:
     """Возвращает True, если с прошлого ответа в этом чате прошло достаточно времени."""
     previous = last_reply_at.get(message.chat.id)
-    return previous is None or time.monotonic() - previous >= cooldown_sec
+    return previous is None or time.time() - previous >= cooldown_sec
 
 
 def _should_answer_in_group(message: Message, text: str, settings: ChatSettings) -> bool:
@@ -369,7 +372,8 @@ async def cmd_settings(
     parts = argument.split()
     if len(parts) == 1:
         if parts[0].lower() == "reset":
-            reset_chat_settings(chat_id)
+            reset_chat_settings(chat_id, persist=False)
+            await asyncio.to_thread(save_state)
             await message.answer(SETTINGS_RESET_TEXT)
             return
         await message.answer(SETTINGS_USAGE_TEXT)
@@ -385,12 +389,15 @@ async def cmd_settings(
         return
 
     try:
-        updated = set_chat_setting(chat_id, key, raw_value, settings)
+        updated = set_chat_setting(
+            chat_id, key, raw_value, settings, persist=False
+        )
         canonical = resolve_setting_key(key)
     except SettingsError as exc:
         await message.answer(str(exc))
         return
 
+    await asyncio.to_thread(save_state)
     value = updated.as_dict()[canonical]
     await message.answer(
         SETTINGS_SET_TEXT.format(
@@ -420,7 +427,9 @@ async def cmd_mute(message: Message, bot: Bot | None = None) -> None:
             return
         minutes = parsed
 
-    muted_until[message.chat.id] = time.monotonic() + minutes * 60
+    with state_lock:
+        muted_until[message.chat.id] = time.time() + minutes * 60
+    await asyncio.to_thread(save_state)
     await message.answer(MUTE_SET_TEXT.format(minutes=minutes))
 
 
@@ -434,7 +443,9 @@ async def cmd_unmute(message: Message, bot: Bot | None = None) -> None:
         await message.answer(NO_RIGHTS_TEXT)
         return
 
-    muted_until.pop(message.chat.id, None)
+    with state_lock:
+        muted_until.pop(message.chat.id, None)
+    await asyncio.to_thread(save_state)
     await message.answer(UNMUTE_TEXT)
 
 
@@ -466,11 +477,15 @@ async def handle_text(
                 return
             if not _should_answer_in_group(message, text, chat_config):
                 return
-            last_reply_at[message.chat.id] = time.monotonic()
+            with state_lock:
+                last_reply_at[message.chat.id] = time.time()
+            await asyncio.to_thread(save_state)
     elif settings.private_cooldown_sec > 0:
         if not _cooldown_allows(message, settings.private_cooldown_sec):
             return
-        last_reply_at[message.chat.id] = time.monotonic()
+        with state_lock:
+            last_reply_at[message.chat.id] = time.time()
+        await asyncio.to_thread(save_state)
 
     if bot is not None:
         try:

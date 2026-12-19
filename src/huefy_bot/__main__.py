@@ -11,12 +11,14 @@ from aiogram.types import BotCommand
 from huefy_bot.config import BotSettings
 from huefy_bot.handlers import router
 from huefy_bot.llm_client import LLMClient
+from huefy_bot.settings import load_state
 
 
 async def run() -> None:
     """Запускает long polling до остановки процесса."""
     # Поля обязательны для pydantic-settings, но приходят из окружения, а не из аргументов.
     settings = BotSettings()  # type: ignore[call-arg]
+    load_state(settings.state_path, defaults=settings)
     bot = Bot(token=settings.bot_token.get_secret_value())
     llm = LLMClient(settings)
     dispatcher = Dispatcher()

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from huefy_bot.config import BotSettings
@@ -35,7 +37,10 @@ def make_settings(**overrides: object) -> BotSettings:
 
 
 @pytest.fixture(autouse=True)
-def _clear_chat_settings() -> None:
+def _clear_chat_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import huefy_bot.settings as settings_module
+
+    monkeypatch.setattr(settings_module, "state_path", tmp_path / "state.json")
     chat_settings.clear()
 
 

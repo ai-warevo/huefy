@@ -19,7 +19,9 @@ RUN uv sync --frozen --no-dev --no-install-workspace --package huefy-core --pack
 COPY src ./src
 RUN uv sync --frozen --no-dev --package huefy-core --package huefy-bot
 
-RUN useradd --create-home --uid 10001 huefy \
+RUN mkdir -p /app/outputs \
+    && useradd --create-home --uid 10001 huefy \
+    && chown huefy:huefy /app/outputs \
     && chmod -R a+rX /app
 
 ENV PATH="/app/.venv/bin:${PATH}"

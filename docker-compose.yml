@@ -82,6 +82,8 @@ services:
       dockerfile: Dockerfile.bot
     env_file: .env
     restart: unless-stopped
+    volumes:
+      - bot_state:/app/outputs
     depends_on:
       llama-server-cpu:
         condition: service_healthy
@@ -91,4 +93,5 @@ services:
         required: false
 
 volumes:
+  bot_state:
   hf_cache:
